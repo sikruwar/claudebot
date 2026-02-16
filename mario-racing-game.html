@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>마리오 카트 레이싱</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+            border: 4px solid #e74c3c;
+            border-radius: 12px;
+            box-shadow: 0 0 30px rgba(231, 76, 60, 0.5);
+        }
+        canvas { display: block; border-radius: 8px; }
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0,0,0,0.85);
+            border-radius: 8px;
+            z-index: 10;
+        }
+        #gameOverScreen { display: none; }
+        h1 {
+            color: #e74c3c;
+            font-size: 42px;
+            text-shadow: 3px 3px 0 #c0392b, 0 0 20px rgba(231,76,60,0.5);
+            margin-bottom: 10px;
+            letter-spacing: 2px;
+        }
+        h2 {
+            color: #f39c12;
+            font-size: 28px;
+            margin-bottom: 20px;
+        }
+        .subtitle {
+            color: #ecf0f1;
+            font-size: 16px;
+            margin-bottom: 30px;
+        }
+        .btn {
+            padding: 15px 50px;
+            font-size: 22px;
+            background: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+            letter-spacing: 1px;
+            box-shadow: 0 4px 15px rgba(231,76,60,0.4);
+        }
+        .btn:hover {
+            background: #c0392b;
+            transform: scale(1.05);
+            box-shadow: 0 6px 20px rgba(231,76,60,0.6);
+        }
+        #finalScore {
+            color: #f1c40f;
+            font-size: 48px;
+            font-weight: bold;
+            margin: 10px 0;
+        }
+        #finalDistance {
+            color: #3498db;
+            font-size: 20px;
+            margin-bottom: 20px;
+        }
+        .controls-info {
+            color: #95a5a6;
+            font-size: 14px;
+            margin-top: 20px;
+            text-align: center;
+            line-height: 1.8;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="480" height="720"></canvas>
+        <div id="startScreen">
+            <h1>🏎️ 마리오 카트</h1>
+            <h2>레이싱 게임</h2>
+            <p class="subtitle">장애물을 피하며 최고 점수를 달성하세요!</p>
+            <button class="btn" onclick="startGame()">게임 시작</button>
+            <div class="controls-info">
+                ⬅️ ➡️ 방향키 또는 A/D 키로 이동<br>
+                ⬆️ ⬇️ 방향키로 속도 조절<br>
+                모바일: 터치로 이동
+            </div>
+        </div>
+        <div id="gameOverScreen">
+            <h1>게임 오버!</h1>
+            <p style="color:#ecf0f1; font-size:18px;">최종 점수</p>
+            <div id="finalScore">0</div>
+            <div id="finalDistance">주행 거리: 0m</div>
+            <button class="btn" onclick="startGame()">다시 하기</button>
+        </div>
+    </div>
+
+    <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startScreen = document.getElementById('startScreen');
+    const gameOverScreen = document.getElementById('gameOverScreen');
+
+    // Game state
+    let game = {
+        running: false,
+        score: 0,
+        distance: 0,
+        speed: 5,
+        maxSpeed: 12,
+        frame: 0,
+        roadOffset: 0,
+        stars: [],
+        particles: []
+    };
+
+    // Mario kart
+    let mario = {
+        x: 240,
+        y: 580,
+        width: 50,
+        height: 70,
+        targetX: 240,
+        speed: 0,
+        tilt: 0,
+        invincible: 0,
+        lives: 3
+    };
+
+    // Controls
+    let keys = { left: false, right: false, up: false, down: false };
+    let touchX = null;
+
+    // Obstacles
+    let obstacles = [];
+    let coins = [];
+    let boosts = [];
+
+    // Road properties
+    const roadLeft = 80;
+    const roadRight = 400;
+    const roadWidth = roadRight - roadLeft;
+    const laneWidth = roadWidth / 3;
+
+    // Initialize stars
+    function initStars() {
+        game.stars = [];
+        for (let i = 0; i < 50; i++) {
+            game.stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 2 + 0.5,
+                speed: Math.random() * 0.5 + 0.1
+            });
+        }
+    }
+
+    // Draw functions
+    function drawBackground() {
+        // Sky gradient
+        let grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        grad.addColorStop(0, '#0f0c29');
+        grad.addColorStop(0.5, '#302b63');
+        grad.addColorStop(1, '#24243e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Stars
+        ctx.fillStyle = '#fff';
+        game.stars.forEach(star => {
+            ctx.globalAlpha = 0.5 + Math.sin(game.frame * 0.02 + star.x) * 0.3;
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+            ctx.fill();
+            star.y += star.speed * game.speed * 0.3;
+            if (star.y > canvas.height) { star.y = 0; star.x = Math.random() * canvas.width; }
+        });
+        ctx.globalAlpha = 1;
+    }
+
+    function drawRoad() {
+        // Road base
+        ctx.fillStyle = '#2c3e50';
+        ctx.fillRect(roadLeft - 10, 0, roadWidth + 20, canvas.height);
+
+        // Road surface
+        let roadGrad = ctx.createLinearGradient(roadLeft, 0, roadRight, 0);
+        roadGrad.addColorStop(0, '#34495e');
+        roadGrad.addColorStop(0.5, '#4a6274');
+        roadGrad.addColorStop(1, '#34495e');
+        ctx.fillStyle = roadGrad;
+        ctx.fillRect(roadLeft, 0, roadWidth, canvas.height);
+
+        // Road edges (red-white stripes)
+        let stripeH = 30;
+        for (let y = -stripeH + (game.roadOffset % (stripeH * 2)); y < canvas.height; y += stripeH * 2) {
+            ctx.fillStyle = '#e74c3c';
+            ctx.fillRect(roadLeft - 10, y, 10, stripeH);
+            ctx.fillRect(roadRight, y, 10, stripeH);
+            ctx.fillStyle = '#ecf0f1';
+            ctx.fillRect(roadLeft - 10, y + stripeH, 10, stripeH);
+            ctx.fillRect(roadRight, y + stripeH, 10, stripeH);
+        }
+
+        // Lane dividers (dashed)
+        ctx.setLineDash([20, 20]);
+        ctx.lineDashOffset = -game.roadOffset;
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = 2;
+        for (let i = 1; i < 3; i++) {
+            ctx.beginPath();
+            ctx.moveTo(roadLeft + laneWidth * i, 0);
+            ctx.lineTo(roadLeft + laneWidth * i, canvas.height);
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+    }
+
+    function drawMario() {
+        ctx.save();
+        ctx.translate(mario.x, mario.y);
+        ctx.rotate(mario.tilt * 0.15);
+
+        if (mario.invincible > 0 && Math.floor(game.frame / 4) % 2 === 0) {
+            ctx.globalAlpha = 0.5;
+        }
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        ctx.beginPath();
+        ctx.ellipse(0, 35, 28, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Kart body (red)
+        ctx.fillStyle = '#c0392b';
+        roundRect(ctx, -24, 5, 48, 30, 5);
+        ctx.fill();
+
+        // Kart highlight
+        ctx.fillStyle = '#e74c3c';
+        roundRect(ctx, -20, 8, 40, 12, 3);
+        ctx.fill();
+
+        // Kart front
+        ctx.fillStyle = '#e74c3c';
+        roundRect(ctx, -18, -5, 36, 15, 8);
+        ctx.fill();
+
+        // Wheels
+        ctx.fillStyle = '#2c3e50';
+        // Back wheels
+        ctx.fillRect(-28, 20, 8, 14);
+        ctx.fillRect(20, 20, 8, 14);
+        // Front wheels
+        ctx.fillRect(-22, -2, 7, 12);
+        ctx.fillRect(15, -2, 7, 12);
+
+        // Wheel highlights
+        ctx.fillStyle = '#7f8c8d';
+        ctx.fillRect(-27, 23, 6, 3);
+        ctx.fillRect(21, 23, 6, 3);
+        ctx.fillRect(-21, 1, 5, 3);
+        ctx.fillRect(16, 1, 5, 3);
+
+        // Exhaust flames (animated)
+        if (game.speed > 6) {
+            let flameSize = Math.random() * 8 + 5;
+            ctx.fillStyle = '#f39c12';
+            ctx.beginPath();
+            ctx.moveTo(-8, 35);
+            ctx.lineTo(8, 35);
+            ctx.lineTo(0, 35 + flameSize);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = '#e74c3c';
+            ctx.beginPath();
+            ctx.moveTo(-4, 35);
+            ctx.lineTo(4, 35);
+            ctx.lineTo(0, 35 + flameSize * 0.6);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Mario body
+        ctx.fillStyle = '#e74c3c'; // Red shirt
+        roundRect(ctx, -10, -18, 20, 18, 3);
+        ctx.fill();
+
+        // Mario head (face)
+        ctx.fillStyle = '#f5cba7';
+        ctx.beginPath();
+        ctx.arc(0, -28, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mario hat (red)
+        ctx.fillStyle = '#c0392b';
+        ctx.beginPath();
+        ctx.ellipse(0, -36, 14, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#e74c3c';
+        roundRect(ctx, -12, -42, 24, 10, 5);
+        ctx.fill();
+
+        // Hat brim
+        ctx.fillStyle = '#c0392b';
+        ctx.fillRect(-15, -34, 30, 4);
+
+        // M logo on hat
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 9px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('M', 0, -35);
+
+        // Eyes
+        ctx.fillStyle = '#2c3e50';
+        ctx.beginPath();
+        ctx.arc(-4, -28, 2, 0, Math.PI * 2);
+        ctx.arc(4, -28, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mustache
+        ctx.fillStyle = '#4a2f1b';
+        ctx.beginPath();
+        ctx.ellipse(0, -22, 7, 3, 0, 0, Math.PI);
+        ctx.fill();
+
+        // Arms
+        ctx.fillStyle = '#f5cba7';
+        ctx.fillRect(-18, -15, 8, 5);
+        ctx.fillRect(10, -15, 8, 5);
+
+        // Gloves
+        ctx.fillStyle = '#ecf0f1';
+        ctx.beginPath();
+        ctx.arc(-19, -12, 4, 0, Math.PI * 2);
+        ctx.arc(19, -12, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = 1;
+        ctx.restore();
+    }
+
+    function drawObstacle(obs) {
+        ctx.save();
+        ctx.translate(obs.x, obs.y);
+
+        switch (obs.type) {
+            case 'pipe':
+                // Green pipe
+                ctx.fillStyle = '#27ae60';
+                roundRect(ctx, -18, -20, 36, 40, 4);
+                ctx.fill();
+                ctx.fillStyle = '#2ecc71';
+                roundRect(ctx, -22, -20, 44, 12, 4);
+                ctx.fill();
+                ctx.fillStyle = '#1e8449';
+                ctx.fillRect(-15, -8, 30, 3);
+                // Pipe shine
+                ctx.fillStyle = 'rgba(255,255,255,0.2)';
+                ctx.fillRect(-14, -18, 6, 35);
+                break;
+
+            case 'goomba':
+                // Goomba body
+                ctx.fillStyle = '#8B4513';
+                ctx.beginPath();
+                ctx.arc(0, 0, 16, 0, Math.PI * 2);
+                ctx.fill();
+                // Goomba head (mushroom cap)
+                ctx.fillStyle = '#a0522d';
+                ctx.beginPath();
+                ctx.ellipse(0, -8, 20, 14, 0, Math.PI, 0);
+                ctx.fill();
+                // Eyes
+                ctx.fillStyle = '#fff';
+                ctx.beginPath();
+                ctx.ellipse(-6, -4, 5, 6, 0, 0, Math.PI * 2);
+                ctx.ellipse(6, -4, 5, 6, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#000';
+                ctx.beginPath();
+                ctx.arc(-5, -3, 2.5, 0, Math.PI * 2);
+                ctx.arc(5, -3, 2.5, 0, Math.PI * 2);
+                ctx.fill();
+                // Feet
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillRect(-14, 10, 10, 6);
+                ctx.fillRect(4, 10, 10, 6);
+                // Angry eyebrows
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-10, -10);
+                ctx.lineTo(-3, -7);
+                ctx.moveTo(10, -10);
+                ctx.lineTo(3, -7);
+                ctx.stroke();
+                break;
+
+            case 'banana':
+                // Banana peel
+                ctx.fillStyle = '#f1c40f';
+                ctx.beginPath();
+                ctx.moveTo(0, -15);
+                ctx.quadraticCurveTo(15, -5, 10, 10);
+                ctx.quadraticCurveTo(5, 15, 0, 10);
+                ctx.quadraticCurveTo(-5, 15, -10, 10);
+                ctx.quadraticCurveTo(-15, -5, 0, -15);
+                ctx.fill();
+                ctx.fillStyle = '#d4ac0d';
+                ctx.beginPath();
+                ctx.moveTo(0, -12);
+                ctx.quadraticCurveTo(8, -3, 5, 7);
+                ctx.quadraticCurveTo(0, 10, -5, 7);
+                ctx.quadraticCurveTo(-8, -3, 0, -12);
+                ctx.fill();
+                // Spots
+                ctx.fillStyle = '#8B6914';
+                ctx.beginPath();
+                ctx.arc(-3, 2, 2, 0, Math.PI * 2);
+                ctx.arc(4, -2, 1.5, 0, Math.PI * 2);
+                ctx.fill();
+                break;
+
+            case 'shell':
+                // Koopa shell
+                let shellColor = obs.color || '#2ecc71';
+                ctx.fillStyle = shellColor;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 16, 12, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Shell pattern
+                ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(0, -12);
+                ctx.lineTo(0, 12);
+                ctx.moveTo(-10, -8);
+                ctx.lineTo(-10, 8);
+                ctx.moveTo(10, -8);
+                ctx.lineTo(10, 8);
+                ctx.stroke();
+                // Shell belly
+                ctx.fillStyle = '#f5f5dc';
+                ctx.beginPath();
+                ctx.ellipse(0, 4, 10, 6, 0, 0, Math.PI);
+                ctx.fill();
+                // Moving indicator
+                if (obs.moving) {
+                    // Speed lines
+                    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+                    ctx.lineWidth = 1;
+                    for (let i = 0; i < 3; i++) {
+                        ctx.beginPath();
+                        ctx.moveTo(obs.dx > 0 ? -20 - i * 5 : 20 + i * 5, -4 + i * 4);
+                        ctx.lineTo(obs.dx > 0 ? -28 - i * 5 : 28 + i * 5, -4 + i * 4);
+                        ctx.stroke();
+                    }
+                }
+                break;
+
+            case 'thwomp':
+                // Thwomp (stone block)
+                ctx.fillStyle = '#7f8c8d';
+                roundRect(ctx, -22, -22, 44, 44, 4);
+                ctx.fill();
+                ctx.fillStyle = '#95a5a6';
+                roundRect(ctx, -18, -18, 36, 36, 2);
+                ctx.fill();
+                // Face
+                ctx.fillStyle = '#2c3e50';
+                ctx.fillRect(-12, -8, 8, 6);
+                ctx.fillRect(4, -8, 8, 6);
+                // Mouth
+                ctx.fillRect(-8, 6, 16, 5);
+                // Teeth
+                ctx.fillStyle = '#ecf0f1';
+                for (let i = -6; i < 8; i += 4) {
+                    ctx.fillRect(i, 6, 3, 3);
+                }
+                // Spikes
+                ctx.fillStyle = '#7f8c8d';
+                let spikes = [[-22, -22], [22, -22], [-22, 22], [22, 22]];
+                spikes.forEach(([sx, sy]) => {
+                    ctx.beginPath();
+                    ctx.moveTo(sx, sy);
+                    ctx.lineTo(sx + (sx > 0 ? 8 : -8), sy);
+                    ctx.lineTo(sx, sy + (sy > 0 ? 8 : -8));
+                    ctx.closePath();
+                    ctx.fill();
+                });
+                break;
+
+            case 'oil':
+                // Oil slick
+                ctx.fillStyle = 'rgba(30, 30, 30, 0.8)';
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 25, 15, obs.rot || 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Oil shine
+                ctx.fillStyle = 'rgba(100, 100, 200, 0.3)';
+                ctx.beginPath();
+                ctx.ellipse(-5, -3, 12, 7, (obs.rot || 0) + 0.3, 0, Math.PI * 2);
+                ctx.fill();
+                break;
+        }
+        ctx.restore();
+    }
+
+    function drawCoin(coin) {
+        ctx.save();
+        ctx.translate(coin.x, coin.y);
+
+        let scale = Math.abs(Math.cos(game.frame * 0.08 + coin.x * 0.1));
+        ctx.scale(scale, 1);
+
+        // Coin glow
+        ctx.fillStyle = 'rgba(241, 196, 15, 0.3)';
+        ctx.beginPath();
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Coin body
+        ctx.fillStyle = '#f1c40f';
+        ctx.beginPath();
+        ctx.arc(0, 0, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Coin inner
+        ctx.fillStyle = '#f39c12';
+        ctx.beginPath();
+        ctx.arc(0, 0, 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Coin star/symbol
+        ctx.fillStyle = '#f1c40f';
+        ctx.font = 'bold 12px Arial';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('★', 0, 1);
+
+        ctx.restore();
+    }
+
+    function drawBoost(boost) {
+        ctx.save();
+        ctx.translate(boost.x, boost.y);
+
+        // Mushroom stem
+        ctx.fillStyle = '#ecf0f1';
+        roundRect(ctx, -8, 2, 16, 14, 3);
+        ctx.fill();
+
+        // Mushroom cap
+        ctx.fillStyle = '#e74c3c';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 18, 12, 0, Math.PI, 0);
+        ctx.fill();
+
+        // White spots
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(-8, -6, 4, 0, Math.PI * 2);
+        ctx.arc(6, -4, 3, 0, Math.PI * 2);
+        ctx.arc(-2, -10, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Eyes
+        ctx.fillStyle = '#2c3e50';
+        ctx.beginPath();
+        ctx.arc(-4, 6, 2, 0, Math.PI * 2);
+        ctx.arc(4, 6, 2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Glow effect
+        ctx.strokeStyle = `rgba(231, 76, 60, ${0.3 + Math.sin(game.frame * 0.1) * 0.2})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 2, 22, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.restore();
+    }
+
+    function drawHUD() {
+        // Score
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        roundRect(ctx, 10, 10, 140, 40, 8);
+        ctx.fill();
+        ctx.fillStyle = '#f1c40f';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'left';
+        ctx.fillText('점수', 20, 28);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 18px Arial';
+        ctx.fillText(Math.floor(game.score), 60, 30);
+
+        // Distance
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        roundRect(ctx, 10, 56, 140, 35, 8);
+        ctx.fill();
+        ctx.fillStyle = '#3498db';
+        ctx.font = 'bold 13px Arial';
+        ctx.fillText('거리 ' + Math.floor(game.distance) + 'm', 20, 78);
+
+        // Speed meter
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        roundRect(ctx, 330, 10, 140, 40, 8);
+        ctx.fill();
+        ctx.fillStyle = '#e74c3c';
+        ctx.font = 'bold 14px Arial';
+        ctx.textAlign = 'right';
+        ctx.fillText('속도', 410, 28);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 18px Arial';
+        ctx.fillText(Math.floor(game.speed * 20) + 'km/h', 460, 30);
+
+        // Speed bar
+        ctx.fillStyle = 'rgba(0,0,0,0.3)';
+        roundRect(ctx, 335, 38, 130, 8, 4);
+        ctx.fill();
+        let speedPercent = (game.speed - 3) / (game.maxSpeed - 3);
+        let barColor = speedPercent > 0.7 ? '#e74c3c' : speedPercent > 0.4 ? '#f39c12' : '#2ecc71';
+        ctx.fillStyle = barColor;
+        roundRect(ctx, 335, 38, 130 * speedPercent, 8, 4);
+        ctx.fill();
+
+        // Lives
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        roundRect(ctx, 330, 56, 140, 35, 8);
+        ctx.fill();
+        ctx.textAlign = 'right';
+        ctx.font = '20px Arial';
+        let heartsStr = '';
+        for (let i = 0; i < 3; i++) {
+            heartsStr += i < mario.lives ? '❤️' : '🖤';
+        }
+        ctx.fillText(heartsStr, 462, 78);
+    }
+
+    function drawParticles() {
+        game.particles.forEach((p, i) => {
+            ctx.globalAlpha = p.life;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life -= 0.02;
+            p.size *= 0.98;
+            if (p.life <= 0) game.particles.splice(i, 1);
+        });
+        ctx.globalAlpha = 1;
+    }
+
+    // Utility
+    function roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+    }
+
+    function spawnParticles(x, y, color, count) {
+        for (let i = 0; i < count; i++) {
+            game.particles.push({
+                x: x,
+                y: y,
+                vx: (Math.random() - 0.5) * 6,
+                vy: (Math.random() - 0.5) * 6,
+                size: Math.random() * 4 + 2,
+                color: color,
+                life: 1
+            });
+        }
+    }
+
+    // Collision detection
+    function checkCollision(a, b, padding) {
+        let p = padding || 0;
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        let dist = Math.sqrt(dx * dx + dy * dy);
+        return dist < (a.width / 2 + (b.size || 18)) - p;
+    }
+
+    // Spawn obstacles
+    function spawnObstacle() {
+        let types = ['pipe', 'goomba', 'banana', 'shell', 'thwomp', 'oil'];
+        let difficultyFactor = Math.min(game.distance / 500, 1);
+
+        // More varied obstacles as difficulty increases
+        let type = types[Math.floor(Math.random() * (3 + Math.floor(difficultyFactor * 3)))];
+        let laneIndex = Math.floor(Math.random() * 3);
+        let x = roadLeft + laneWidth * laneIndex + laneWidth / 2;
+
+        let obs = {
+            x: x,
+            y: -40,
+            type: type,
+            size: type === 'thwomp' ? 22 : type === 'oil' ? 20 : 16,
+            moving: false,
+            dx: 0,
+            rot: Math.random() * Math.PI
+        };
+
+        // Moving shells at higher difficulty
+        if (type === 'shell' && Math.random() < difficultyFactor * 0.5) {
+            obs.moving = true;
+            obs.dx = (Math.random() < 0.5 ? -1 : 1) * (1.5 + difficultyFactor);
+            obs.color = '#e74c3c'; // Red shell moves
+        } else if (type === 'shell') {
+            obs.color = '#2ecc71';
+        }
+
+        obstacles.push(obs);
+    }
+
+    function spawnCoin() {
+        let laneIndex = Math.floor(Math.random() * 3);
+        let x = roadLeft + laneWidth * laneIndex + laneWidth / 2;
+        coins.push({ x: x, y: -20, size: 12 });
+    }
+
+    function spawnBoost() {
+        let laneIndex = Math.floor(Math.random() * 3);
+        let x = roadLeft + laneWidth * laneIndex + laneWidth / 2;
+        boosts.push({ x: x, y: -20, size: 18 });
+    }
+
+    // Game logic
+    function update() {
+        if (!game.running) return;
+
+        game.frame++;
+        game.distance += game.speed * 0.05;
+        game.score += game.speed * 0.1;
+        game.roadOffset += game.speed * 3;
+
+        // Speed management
+        if (keys.up) {
+            game.speed = Math.min(game.speed + 0.05, game.maxSpeed);
+        } else if (keys.down) {
+            game.speed = Math.max(game.speed - 0.08, 3);
+        } else {
+            // Gradually increase base speed over time
+            let baseSpeed = 5 + Math.min(game.distance / 300, 4);
+            if (game.speed < baseSpeed) game.speed += 0.01;
+            if (game.speed > baseSpeed + 1) game.speed -= 0.02;
+        }
+
+        // Mario movement
+        let moveSpeed = 5;
+        if (keys.left) mario.targetX = mario.x - moveSpeed;
+        if (keys.right) mario.targetX = mario.x + moveSpeed;
+
+        // Touch controls
+        if (touchX !== null) {
+            mario.targetX = touchX;
+        }
+
+        // Clamp to road
+        mario.targetX = Math.max(roadLeft + 25, Math.min(roadRight - 25, mario.targetX));
+        mario.x += (mario.targetX - mario.x) * 0.15;
+
+        // Tilt based on movement
+        let targetTilt = (mario.targetX - mario.x) * 0.5;
+        mario.tilt += (targetTilt - mario.tilt) * 0.1;
+
+        // Invincibility timer
+        if (mario.invincible > 0) mario.invincible--;
+
+        // Spawn objects
+        let spawnRate = Math.max(30, 60 - game.distance * 0.02);
+        if (game.frame % Math.floor(spawnRate) === 0) spawnObstacle();
+        if (game.frame % 45 === 0) spawnCoin();
+        if (game.frame % 300 === 0 && Math.random() < 0.5) spawnBoost();
+
+        // Update obstacles
+        obstacles.forEach((obs, i) => {
+            obs.y += game.speed * 1.5;
+            if (obs.moving) {
+                obs.x += obs.dx;
+                if (obs.x < roadLeft + 20 || obs.x > roadRight - 20) obs.dx *= -1;
+            }
+            if (obs.y > canvas.height + 50) obstacles.splice(i, 1);
+        });
+
+        // Update coins
+        coins.forEach((coin, i) => {
+            coin.y += game.speed * 1.5;
+            if (coin.y > canvas.height + 30) coins.splice(i, 1);
+        });
+
+        // Update boosts
+        boosts.forEach((boost, i) => {
+            boost.y += game.speed * 1.5;
+            if (boost.y > canvas.height + 30) boosts.splice(i, 1);
+        });
+
+        // Collision: obstacles
+        obstacles.forEach((obs, i) => {
+            if (checkCollision(mario, obs, 5)) {
+                if (mario.invincible <= 0) {
+                    mario.lives--;
+                    mario.invincible = 90;
+                    spawnParticles(mario.x, mario.y, '#e74c3c', 15);
+                    game.speed = Math.max(3, game.speed - 2);
+
+                    if (mario.lives <= 0) {
+                        gameOver();
+                    }
+                }
+                obstacles.splice(i, 1);
+            }
+        });
+
+        // Collision: coins
+        coins.forEach((coin, i) => {
+            if (checkCollision(mario, coin, -5)) {
+                game.score += 50;
+                spawnParticles(coin.x, coin.y, '#f1c40f', 10);
+                coins.splice(i, 1);
+            }
+        });
+
+        // Collision: boosts
+        boosts.forEach((boost, i) => {
+            if (checkCollision(mario, boost, -5)) {
+                game.speed = Math.min(game.speed + 3, game.maxSpeed);
+                spawnParticles(boost.x, boost.y, '#e74c3c', 15);
+                boosts.splice(i, 1);
+            }
+        });
+
+        // Road tire particles from wheels
+        if (game.frame % 3 === 0 && game.speed > 6) {
+            game.particles.push({
+                x: mario.x - 15 + Math.random() * 30,
+                y: mario.y + 32,
+                vx: (Math.random() - 0.5) * 1,
+                vy: Math.random() * 2 + 1,
+                size: Math.random() * 2 + 1,
+                color: 'rgba(150,150,150,0.5)',
+                life: 0.5
+            });
+        }
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawBackground();
+        drawRoad();
+
+        // Draw game objects
+        boosts.forEach(drawBoost);
+        coins.forEach(drawCoin);
+        obstacles.forEach(drawObstacle);
+        drawMario();
+        drawParticles();
+        drawHUD();
+    }
+
+    function gameLoop() {
+        update();
+        render();
+        if (game.running) requestAnimationFrame(gameLoop);
+    }
+
+    function startGame() {
+        // Reset game state
+        game = {
+            running: true,
+            score: 0,
+            distance: 0,
+            speed: 5,
+            maxSpeed: 12,
+            frame: 0,
+            roadOffset: 0,
+            stars: game.stars || [],
+            particles: []
+        };
+        mario = {
+            x: 240,
+            y: 580,
+            width: 50,
+            height: 70,
+            targetX: 240,
+            speed: 0,
+            tilt: 0,
+            invincible: 60,
+            lives: 3
+        };
+        obstacles = [];
+        coins = [];
+        boosts = [];
+
+        if (game.stars.length === 0) initStars();
+
+        startScreen.style.display = 'none';
+        gameOverScreen.style.display = 'none';
+        gameLoop();
+    }
+
+    function gameOver() {
+        game.running = false;
+        document.getElementById('finalScore').textContent = Math.floor(game.score);
+        document.getElementById('finalDistance').textContent = '주행 거리: ' + Math.floor(game.distance) + 'm';
+        gameOverScreen.style.display = 'flex';
+    }
+
+    // Input handlers
+    document.addEventListener('keydown', e => {
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = true;
+        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = true;
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') keys.up = true;
+        if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') keys.down = true;
+        if (e.key === ' ' && !game.running) startGame();
+        e.preventDefault();
+    });
+
+    document.addEventListener('keyup', e => {
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.left = false;
+        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') keys.up = false;
+        if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') keys.down = false;
+    });
+
+    // Touch controls
+    canvas.addEventListener('touchstart', e => {
+        e.preventDefault();
+        let rect = canvas.getBoundingClientRect();
+        touchX = (e.touches[0].clientX - rect.left) * (canvas.width / rect.width);
+    });
+
+    canvas.addEventListener('touchmove', e => {
+        e.preventDefault();
+        let rect = canvas.getBoundingClientRect();
+        touchX = (e.touches[0].clientX - rect.left) * (canvas.width / rect.width);
+    });
+
+    canvas.addEventListener('touchend', e => {
+        e.preventDefault();
+        touchX = null;
+    });
+
+    // Initialize
+    initStars();
+    render();
+    </script>
+</body>
+</html>
